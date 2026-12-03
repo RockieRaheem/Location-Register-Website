@@ -540,44 +540,68 @@ const HierarchyLocationPicker = ({ dark, disabled, loading, query, onQueryChange
   onRemove: (referenceCode: string) => void;
 }) => {
   const [open, setOpen] = useState(false);
-  const atLimit = selected.length >= 100;
+  const [draftSelected, setDraftSelected] = useState(selected);
+  useEffect(() => {
+    if (!open) setDraftSelected(selected);
+  }, [open, selected]);
+  const atLimit = draftSelected.length >= 100;
   const selectedCodes = new Set(selected.map((item) => item.referenceCode));
-  const selectedAtLevel = selected.filter((item) => item.levelOrder === activeLevelOrder);
-  const visibleSelected = results.filter((item) => selectedCodes.has(item.referenceCode));
+  const draftCodes = new Set(draftSelected.map((item) => item.referenceCode));
+  const selectedAtLevel = draftSelected.filter((item) => item.levelOrder === activeLevelOrder);
+  const visibleSelected = results.filter((item) => draftCodes.has(item.referenceCode));
   const allVisibleSelected = results.length > 0 && visibleSelected.length === results.length;
+  const hasDraftChanges = draftSelected.length !== selected.length
+    || draftSelected.some((item) => !selectedCodes.has(item.referenceCode));
   const status = loading ? `Loading ${activeLevelName || 'hierarchy'} locations…`
     : query.trim().length === 1 ? 'Type one more character to search'
       : results.length === 0 ? `No ${activeLevelName || 'hierarchy'} locations found` : '';
   const toggleLocation = (location: ApiScopeLocationOption) => {
-    if (selectedCodes.has(location.referenceCode)) onRemove(location.referenceCode);
-    else if (!atLimit) onSelect(location);
+    if (draftCodes.has(location.referenceCode)) {
+      setDraftSelected((items) => items.filter((item) => item.referenceCode !== location.referenceCode));
+    } else if (!atLimit) {
+      setDraftSelected((items) => [...items, location]);
+    }
   };
   const selectVisible = () => {
-    const capacity = Math.max(0, 100 - selected.length);
-    results.filter((item) => !selectedCodes.has(item.referenceCode)).slice(0, capacity).forEach(onSelect);
+    setDraftSelected((items) => {
+      const selectedReferences = new Set(items.map((item) => item.referenceCode));
+      const capacity = Math.max(0, 100 - items.length);
+      return [...items, ...results.filter((item) => !selectedReferences.has(item.referenceCode)).slice(0, capacity)];
+    });
+  };
+  const clearVisible = () => {
+    const visibleReferences = new Set(visibleSelected.map((item) => item.referenceCode));
+    setDraftSelected((items) => items.filter((item) => !visibleReferences.has(item.referenceCode)));
+  };
+  const confirmSelection = () => {
+    const nextReferences = new Set(draftSelected.map((item) => item.referenceCode));
+    selected.filter((item) => !nextReferences.has(item.referenceCode)).forEach((item) => onRemove(item.referenceCode));
+    draftSelected.filter((item) => !selectedCodes.has(item.referenceCode)).forEach(onSelect);
+    setOpen(false);
+    onQueryChange('');
   };
 
-  return <div className="relative min-w-0 text-sm font-medium" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
+  return <div className="relative min-w-0 text-sm font-medium" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) { setOpen(false); setDraftSelected(selected); } }}>
     <div className="flex items-center justify-between gap-2">
       <label htmlFor="service-client-hierarchy-picker">{activeLevelName || 'Hierarchy'} locations</label>
       <span className={`text-[10px] font-normal ${dark ? 'text-slate-400' : 'text-slate-500'}`}>{selected.length}/100 roots</span>
     </div>
     <div className={`mt-1.5 flex h-11 items-center gap-2 rounded-lg border px-3 transition-colors focus-within:border-yellow-500 focus-within:ring-2 focus-within:ring-yellow-500/20 ${disabled ? 'cursor-not-allowed opacity-60' : ''} ${dark ? 'border-slate-600 bg-slate-950 text-slate-100' : 'border-slate-300 bg-white text-slate-900'}`}>
       <Search size={16} className={dark ? 'text-slate-400' : 'text-slate-500'} aria-hidden="true" />
-      <input id="service-client-hierarchy-picker" role="combobox" aria-autocomplete="list" aria-expanded={open} aria-controls="service-client-hierarchy-results" disabled={disabled} value={query} onFocus={() => setOpen(true)} onChange={(event) => { onQueryChange(event.target.value); setOpen(true); }} className={`min-w-0 flex-1 border-0 bg-transparent font-normal outline-none ${dark ? 'text-slate-100 placeholder:text-slate-500' : 'text-slate-900 placeholder:text-slate-400'}`} placeholder={disabled ? 'Select an administrative level first' : `Search or browse ${activeLevelName || 'locations'}`} />
+      <input id="service-client-hierarchy-picker" role="combobox" aria-autocomplete="list" aria-expanded={open} aria-controls="service-client-hierarchy-results" disabled={disabled} value={query} onFocus={() => { setDraftSelected(selected); setOpen(true); }} onClick={() => { if (!open) { setDraftSelected(selected); setOpen(true); } }} onKeyDown={(event) => { if (event.key === 'Escape') { setDraftSelected(selected); setOpen(false); } }} onChange={(event) => { onQueryChange(event.target.value); setOpen(true); }} className={`min-w-0 flex-1 border-0 bg-transparent font-normal outline-none ${dark ? 'text-slate-100 placeholder:text-slate-500' : 'text-slate-900 placeholder:text-slate-400'}`} placeholder={disabled ? 'Select an administrative level first' : `Search or browse ${activeLevelName || 'locations'}`} />
       {loading ? <Loader2 size={16} className="animate-spin text-yellow-500" /> : <ChevronDown size={16} className={`transition-transform ${open ? 'rotate-180' : ''} ${dark ? 'text-slate-400' : 'text-slate-500'}`} />}
     </div>
     {selected.length > 0 && <div className={`mt-2 max-h-20 overflow-y-auto rounded-lg border p-2 ${dark ? 'border-slate-700 bg-slate-950/50' : 'border-slate-200 bg-slate-50'}`}>
-      <div className="flex flex-wrap gap-1.5">{selected.map((location) => <span key={location.referenceCode} title={location.parentPath} className={`inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-semibold ${dark ? 'border-slate-600 bg-slate-800 text-slate-100' : 'border-slate-300 bg-white text-slate-900'}`}><span className="truncate">{location.name}</span><span className={dark ? 'text-slate-400' : 'text-slate-500'}>{location.levelName}</span><button type="button" onClick={() => onRemove(location.referenceCode)} aria-label={`Remove ${location.name}`} className="shrink-0 rounded p-0.5 hover:bg-red-500/15 hover:text-red-500"><X size={12} /></button></span>)}</div>
+      <div className="flex flex-wrap gap-1.5">{selected.map((location) => <span key={location.referenceCode} title={location.parentPath} className={`inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-semibold ${dark ? 'border-slate-600 bg-slate-800 text-slate-100' : 'border-slate-300 bg-white text-slate-900'}`}><span className="truncate">{location.name}</span><span className={dark ? 'text-slate-400' : 'text-slate-500'}>{location.levelName}</span><button type="button" onClick={() => { onRemove(location.referenceCode); setDraftSelected((items) => items.filter((item) => item.referenceCode !== location.referenceCode)); }} aria-label={`Remove ${location.name}`} className="shrink-0 rounded p-0.5 hover:bg-red-500/15 hover:text-red-500"><X size={12} /></button></span>)}</div>
     </div>}
     {open && !disabled && <div id="service-client-hierarchy-results" role="listbox" aria-multiselectable="true" className={`absolute inset-x-0 top-[calc(100%+0.25rem)] z-50 overflow-hidden rounded-xl border shadow-2xl ${dark ? 'border-slate-600 bg-slate-900 text-slate-100 shadow-black/50' : 'border-slate-200 bg-white text-slate-900 shadow-slate-900/20'}`}>
       <div className={`flex items-center justify-between gap-3 border-b px-3 py-2 ${dark ? 'border-slate-700 bg-slate-950/70' : 'border-slate-200 bg-slate-50'}`}>
-        <div><p className="text-xs font-semibold">{results.length}{resultTotal > results.length ? ` of ${resultTotal}` : ''} {activeLevelName || 'location'}{resultTotal === 1 ? '' : 's'} shown</p><p className={`text-[10px] font-normal ${dark ? 'text-slate-400' : 'text-slate-500'}`}>{resultTotal > results.length ? 'Search to narrow the list · ' : ''}{selectedAtLevel.length} selected at this level · descendants included</p></div>
-        <div className="flex items-center gap-2">{visibleSelected.length > 0 && <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => visibleSelected.forEach((item) => onRemove(item.referenceCode))} className={`text-[11px] font-semibold ${dark ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-950'}`}>Clear shown</button>}<button type="button" disabled={allVisibleSelected || atLimit || results.length === 0} onMouseDown={(event) => event.preventDefault()} onClick={selectVisible} className="rounded-md bg-yellow-500 px-2.5 py-1.5 text-[11px] font-bold text-slate-950 disabled:cursor-not-allowed disabled:opacity-40">Select shown</button></div>
+        <div><p className="text-xs font-semibold">{results.length}{resultTotal > results.length ? ` of ${resultTotal}` : ''} {activeLevelName || 'location'}{resultTotal === 1 ? '' : 's'} shown</p><p className={`text-[10px] font-normal ${dark ? 'text-slate-400' : 'text-slate-500'}`}>{resultTotal > results.length ? 'Search to narrow the list · ' : ''}{selectedAtLevel.length} selected · confirm to apply</p></div>
+        <div className="flex items-center gap-2">{visibleSelected.length > 0 && <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={clearVisible} className={`text-[11px] font-semibold ${dark ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-950'}`}>Clear shown</button>}<button type="button" disabled={allVisibleSelected || atLimit || results.length === 0} onMouseDown={(event) => event.preventDefault()} onClick={selectVisible} className="rounded-md bg-yellow-500 px-2.5 py-1.5 text-[11px] font-bold text-slate-950 disabled:cursor-not-allowed disabled:opacity-40">Select shown</button></div>
       </div>
       <div className="max-h-80 overflow-y-auto p-1.5">
         {status ? <p className={`px-3 py-5 text-center text-xs font-normal ${dark ? 'text-slate-400' : 'text-slate-500'}`} role="status">{status}</p> : results.map((location) => {
-          const checked = selectedCodes.has(location.referenceCode);
+          const checked = draftCodes.has(location.referenceCode);
           const unavailable = atLimit && !checked;
           return <button key={location.referenceCode} type="button" role="option" aria-selected={checked} disabled={unavailable} onMouseDown={(event) => event.preventDefault()} onClick={() => toggleLocation(location)} className={`flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${checked ? dark ? 'bg-yellow-500/10' : 'bg-amber-50' : dark ? 'hover:bg-slate-800' : 'hover:bg-slate-50'}`}>
             <span aria-hidden="true" className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${checked ? 'border-yellow-500 bg-yellow-500 text-slate-950' : dark ? 'border-slate-500 bg-slate-950' : 'border-slate-300 bg-white'}`}>{checked && <Check size={12} strokeWidth={3} />}</span>
@@ -587,6 +611,10 @@ const HierarchyLocationPicker = ({ dark, disabled, loading, query, onQueryChange
         })}
       </div>
       {atLimit && <p className="border-t border-amber-500/20 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-600 dark:text-amber-300">The 100-root limit is reached. Untick a selected location to choose another.</p>}
+      <div className={`flex items-center justify-between gap-3 border-t px-3 py-2.5 ${dark ? 'border-slate-700 bg-slate-950/70' : 'border-slate-200 bg-slate-50'}`}>
+        <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => { setDraftSelected(selected); setOpen(false); onQueryChange(''); }} className={`rounded-lg px-3 py-2 text-xs font-semibold ${dark ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-600 hover:bg-slate-200'}`}>Cancel</button>
+        <button type="button" disabled={!draftSelected.length && !hasDraftChanges} onMouseDown={(event) => event.preventDefault()} onClick={confirmSelection} className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-yellow-500 px-3 py-2 text-xs font-bold text-slate-950 transition-colors hover:bg-yellow-400 disabled:cursor-not-allowed disabled:opacity-40"><Check size={14} />Confirm selection ({draftSelected.length})</button>
+      </div>
     </div>}
   </div>;
 };
