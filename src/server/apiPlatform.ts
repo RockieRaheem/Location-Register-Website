@@ -149,6 +149,12 @@ export class ApiPlatform {
     const countryRootReference = resolvedReferences.find(({ location }) => location?.levelOrder === 0); if (countryRootReference) throw new Error('Use a country scope instead of assigning a country root as a specific location');
     const referenceCountries = new Set(resolvedReferences.flatMap(({ location }) => location ? [location.countryCode] : []));
     if (referenceCountries.size > 1) throw new Error('Specific hierarchy scopes must belong to one country');
+    const firstScopeLocation = resolvedReferences[0]?.location;
+    if (firstScopeLocation && resolvedReferences.some(({ location }) =>
+      location?.levelOrder !== firstScopeLocation.levelOrder || location.parentUid !== firstScopeLocation.parentUid
+    )) {
+      throw new Error('Specific hierarchy scopes must be at the same level under the same parent');
+    }
     const expiryTime = input.expiresAt ? Date.parse(input.expiresAt) : null;
     if (input.expiresAt && (Number.isNaN(expiryTime) || Number(expiryTime) <= Date.now())) throw new Error('expiresAt must be a future ISO date');
     const requestsPerMinute = boundedInteger(input.requestsPerMinute, 60, 1, 10_000, 'requestsPerMinute');

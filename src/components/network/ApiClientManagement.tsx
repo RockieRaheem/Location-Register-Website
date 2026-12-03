@@ -43,6 +43,7 @@ const ApiClientManagement = ({ theme }: { theme: Theme }) => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [showClients, setShowClients] = useState(false);
   const [secret, setSecret] = useState('');
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
@@ -54,6 +55,7 @@ const ApiClientManagement = ({ theme }: { theme: Theme }) => {
   const [locationResults, setLocationResults] = useState<ApiScopeLocationOption[]>([]);
   const [locationResultTotal, setLocationResultTotal] = useState(0);
   const [selectedLocations, setSelectedLocations] = useState<ApiScopeLocationOption[]>([]);
+  const [hierarchyPath, setHierarchyPath] = useState<ApiScopeLocationOption[]>([]);
   const [hierarchyLevels, setHierarchyLevels] = useState<ApiHierarchyLevel[]>([]);
   const [selectedLevelOrder, setSelectedLevelOrder] = useState<number | null>(null);
   const [levelsLoading, setLevelsLoading] = useState(false);
@@ -117,7 +119,7 @@ const ApiClientManagement = ({ theme }: { theme: Theme }) => {
         if (!active) return;
         const selectableLevels = levels.filter((level) => level.order > 0).sort((a, b) => a.order - b.order);
         setHierarchyLevels(selectableLevels);
-        setSelectedLevelOrder((current) => selectableLevels.some((level) => level.order === current) ? current : selectableLevels[0]?.order ?? null);
+        setSelectedLevelOrder(selectableLevels[0]?.order ?? null);
       })
       .catch((caught) => { if (active) setError(caught instanceof Error ? caught.message : 'Unable to load hierarchy levels.'); })
       .finally(() => { if (active) setLevelsLoading(false); });
@@ -128,20 +130,27 @@ const ApiClientManagement = ({ theme }: { theme: Theme }) => {
     if (scopeType !== 'country' || countryCoverage !== 'specific-hierarchy' || !locationCountry || selectedLevelOrder == null || locationSearch.trim().length === 1) {
       setLocationResults([]);
       setLocationResultTotal(0);
+      setLocationsLoading(false);
       return undefined;
     }
+    let active = true;
     const timer = window.setTimeout(async () => {
       setLocationsLoading(true);
       try {
-        const result = await searchApiScopeLocations(locationCountry, locationSearch.trim(), selectedLevelOrder);
+        const parentReferenceCode = hierarchyPath[hierarchyPath.length - 1]?.referenceCode;
+        const result = await searchApiScopeLocations(locationCountry, locationSearch.trim(), selectedLevelOrder, parentReferenceCode);
+        if (!active) return;
         setLocationResults(result.items);
         setLocationResultTotal(result.total);
       } catch (caught) {
-        setError(caught instanceof Error ? caught.message : 'Unable to search locations.');
-      } finally { setLocationsLoading(false); }
+        if (active) setError(caught instanceof Error ? caught.message : 'Unable to search locations.');
+      } finally { if (active) setLocationsLoading(false); }
     }, 250);
-    return () => window.clearTimeout(timer);
-  }, [scopeType, countryCoverage, locationCountry, selectedLevelOrder, locationSearch]);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [scopeType, countryCoverage, locationCountry, selectedLevelOrder, locationSearch, hierarchyPath]);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -162,7 +171,7 @@ const ApiClientManagement = ({ theme }: { theme: Theme }) => {
       });
       setSecret(result.apiKey); setCopied(false);
       setForm(newClientForm());
-      setWizardStep(1); setScopeType('country'); setCountryCoverage('whole-country'); setLocationCountry(''); setSelectedLocations([]); setHierarchyLevels([]); setSelectedLevelOrder(null);
+      setWizardStep(1); setScopeType('country'); setCountryCoverage('whole-country'); setLocationCountry(''); setSelectedLocations([]); setHierarchyPath([]); setHierarchyLevels([]); setSelectedLevelOrder(null);
       setIsCreateOpen(false);
       await load();
       setClientPage(1);
@@ -174,30 +183,51 @@ const ApiClientManagement = ({ theme }: { theme: Theme }) => {
   const revoke = async (uid: string) => { await revokeMachineApiClient(uid); await load(); };
   const openCreateClient = () => {
     setError(''); setWizardStep(1); setScopeType('country'); setCountryCoverage('whole-country'); setLocationCountry('');
-    setLocationSearch(''); setLocationResults([]); setSelectedLocations([]); setHierarchyLevels([]); setSelectedLevelOrder(null); setForm(newClientForm()); setIsCreateOpen(true);
+    setLocationSearch(''); setLocationResults([]); setSelectedLocations([]); setHierarchyPath([]); setHierarchyLevels([]); setSelectedLevelOrder(null); setForm(newClientForm()); setIsCreateOpen(true);
   };
   const changeScopeType = (nextType: GeographicScopeType) => {
     setScopeType(nextType);
     setCountryCoverage(nextType === 'country' ? 'whole-country' : null);
     setForm((current) => ({ ...current, economicZones: [], regionalBlocks: [], countries: [] }));
-    setSelectedLocations([]); setLocationSearch(''); setLocationResults([]); setHierarchyLevels([]); setSelectedLevelOrder(null);
+    setSelectedLocations([]); setHierarchyPath([]); setLocationSearch(''); setLocationResults([]); setHierarchyLevels([]); setSelectedLevelOrder(null);
   };
   const changeCountries = (values: string[]) => {
     const nextCountries = countryCoverage === 'specific-hierarchy' ? values.slice(-1) : values;
     setForm((current) => ({ ...current, countries: nextCountries }));
     if (countryCoverage === 'specific-hierarchy') {
       setLocationCountry(nextCountries[0] || '');
-      setSelectedLocations([]); setLocationSearch(''); setLocationResults([]); setHierarchyLevels([]); setSelectedLevelOrder(null);
+      setSelectedLocations([]); setHierarchyPath([]); setLocationSearch(''); setLocationResults([]); setHierarchyLevels([]); setSelectedLevelOrder(null);
     }
   };
   const changeCountryCoverage = (coverage: Exclude<CountryCoverage, null>) => {
     setCountryCoverage(coverage);
-    setSelectedLocations([]); setLocationSearch(''); setLocationResults([]);
+    setSelectedLocations([]); setHierarchyPath([]); setLocationSearch(''); setLocationResults([]);
     if (coverage === 'specific-hierarchy') {
       const countryCode = form.countries[0] || locationCountry || '';
       setLocationCountry(countryCode);
       setForm((current) => ({ ...current, countries: countryCode ? [countryCode] : [] }));
+      setSelectedLevelOrder(hierarchyLevels[0]?.order ?? null);
     }
+  };
+  const drillIntoSelectedLocation = () => {
+    const selected = selectedLocations[0];
+    if (selectedLocations.length !== 1 || !selected || !hierarchyLevels.some((level) => level.order === selected.levelOrder + 1)) return;
+    setHierarchyPath((current) => [...current, selected]);
+    setSelectedLevelOrder(selected.levelOrder + 1);
+    setSelectedLocations([]);
+    setLocationSearch('');
+    setLocationResults([]);
+    setLocationResultTotal(0);
+  };
+  const stepBackInHierarchy = () => {
+    const parent = hierarchyPath[hierarchyPath.length - 1];
+    if (!parent) return;
+    setHierarchyPath((current) => current.slice(0, -1));
+    setSelectedLevelOrder(parent.levelOrder);
+    setSelectedLocations([parent]);
+    setLocationSearch('');
+    setLocationResults([]);
+    setLocationResultTotal(0);
   };
   const boundarySelectionCount = scopeType === 'economic-zone' ? form.economicZones.length
     : scopeType === 'regional-block' ? form.regionalBlocks.length
@@ -210,7 +240,7 @@ const ApiClientManagement = ({ theme }: { theme: Theme }) => {
       ? form.regionalBlocks.join(', ')
       : countryCoverage === 'whole-country'
         ? form.countries.map((code) => catalog.countries.find((country) => country.countryCode === code)?.name || code).join(', ')
-        : `${catalog.countries.find((country) => country.countryCode === locationCountry)?.name || locationCountry}: ${selectedLocations.length} hierarchy root${selectedLocations.length === 1 ? '' : 's'}`;
+        : `${catalog.countries.find((country) => country.countryCode === locationCountry)?.name || locationCountry}: ${selectedLocations.map((location) => location.parentPath ? `${location.parentPath} / ${location.name}` : location.name).join('; ') || 'No locations selected'}`;
 
   return (
     <div className="space-y-4">
@@ -258,6 +288,7 @@ const ApiClientManagement = ({ theme }: { theme: Theme }) => {
                 locationResults={locationResults}
                 locationResultTotal={locationResultTotal}
                 selectedLocations={selectedLocations}
+                hierarchyPath={hierarchyPath}
                 hierarchyLevels={hierarchyLevels}
                 selectedLevelOrder={selectedLevelOrder}
                 levelsLoading={levelsLoading}
@@ -265,9 +296,10 @@ const ApiClientManagement = ({ theme }: { theme: Theme }) => {
                 onCountriesChange={changeCountries}
                 onCoverageChange={changeCountryCoverage}
                 onLocationSearchChange={setLocationSearch}
-                onLevelChange={(levelOrder) => { setSelectedLevelOrder(levelOrder); setLocationSearch(''); setLocationResults([]); setLocationResultTotal(0); }}
                 onLocationSelect={(location) => { setSelectedLocations((items) => items.length >= 100 || items.some((item) => item.referenceCode === location.referenceCode) ? items : [...items, location]); setLocationSearch(''); }}
                 onLocationRemove={(referenceCode) => setSelectedLocations((items) => items.filter((item) => item.referenceCode !== referenceCode))}
+                onDrillIntoSelected={drillIntoSelectedLocation}
+                onStepBack={stepBackInHierarchy}
               />}
             </div>
               </div>
@@ -288,11 +320,17 @@ const ApiClientManagement = ({ theme }: { theme: Theme }) => {
       <section className={`rounded-xl border p-5 ${panel}`}>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div><h3 className="font-bold">Service clients</h3><p className="mt-1 text-xs text-slate-500">Create and manage credentials used by external systems.</p></div>
-          <button type="button" aria-expanded={isCreateOpen} aria-controls="create-service-client-form" onClick={openCreateClient} className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg bg-yellow-500 px-4 text-sm font-bold text-slate-950 transition-colors hover:bg-yellow-400">
-            <Plus size={16} />Create service client
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" aria-expanded={showClients} aria-controls="service-clients-list" onClick={() => setShowClients((visible) => !visible)} className={`inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg border px-4 text-sm font-bold transition-colors ${dark ? 'border-slate-600 text-slate-200 hover:bg-slate-800' : 'border-slate-300 text-slate-700 hover:bg-slate-50'}`}>
+              <ChevronDown size={16} className={`transition-transform ${showClients ? 'rotate-180' : ''}`} />{showClients ? 'Hide clients' : `View clients${loading ? '' : ` (${clients.length})`}`}
+            </button>
+            <button type="button" aria-expanded={isCreateOpen} aria-controls="create-service-client-form" onClick={openCreateClient} className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg bg-yellow-500 px-4 text-sm font-bold text-slate-950 transition-colors hover:bg-yellow-400">
+              <Plus size={16} />Create service client
+            </button>
+          </div>
         </div>
-        {loading ? <Loader2 className="mt-5 animate-spin" /> : (
+        <div id="service-clients-list" hidden={!showClients}>
+          {loading ? <Loader2 className="mt-5 animate-spin" aria-label="Loading service clients" /> : (
           <div className="mt-4">
             <div className={`overflow-x-auto rounded-xl border ${dark ? 'border-slate-700' : 'border-slate-200'}`}>
               <table className="w-full min-w-[1120px] table-auto border-collapse text-left text-sm">
@@ -329,7 +367,8 @@ const ApiClientManagement = ({ theme }: { theme: Theme }) => {
               <nav className="flex items-center gap-2" aria-label="Service client pages"><button type="button" disabled={visibleClientPage === 1} onClick={() => setClientPage((page) => Math.max(1, page - 1))} className={`inline-flex h-9 items-center gap-1 rounded-lg border px-3 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${dark ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-300 hover:bg-slate-100'}`}><ChevronLeft size={15} />Previous</button><span className="min-w-20 text-center text-xs font-medium">Page {visibleClientPage} of {clientPageCount}</span><button type="button" disabled={visibleClientPage === clientPageCount} onClick={() => setClientPage((page) => Math.min(clientPageCount, page + 1))} className={`inline-flex h-9 items-center gap-1 rounded-lg border px-3 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${dark ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-300 hover:bg-slate-100'}`}>Next<ChevronRight size={15} /></button></nav>
             </div>}
           </div>
-        )}
+          )}
+        </div>
       </section>
     </div>
   );
@@ -374,7 +413,7 @@ const ReviewCard = ({ label, value, detail, dark, icon, onEdit }: { label: strin
 
 type CountryOption = ApiGeographicScopeCatalog['countries'][number];
 
-const CountryScopeFlow = ({ dark, countries, selectedCountryCodes, coverage, locationCountry, locationSearch, locationResults, locationResultTotal, selectedLocations, hierarchyLevels, selectedLevelOrder, levelsLoading, locationsLoading, onCountriesChange, onCoverageChange, onLocationSearchChange, onLevelChange, onLocationSelect, onLocationRemove }: {
+const CountryScopeFlow = ({ dark, countries, selectedCountryCodes, coverage, locationCountry, locationSearch, locationResults, locationResultTotal, selectedLocations, hierarchyPath, hierarchyLevels, selectedLevelOrder, levelsLoading, locationsLoading, onCountriesChange, onCoverageChange, onLocationSearchChange, onLocationSelect, onLocationRemove, onDrillIntoSelected, onStepBack }: {
   dark: boolean;
   countries: CountryOption[];
   selectedCountryCodes: string[];
@@ -384,6 +423,7 @@ const CountryScopeFlow = ({ dark, countries, selectedCountryCodes, coverage, loc
   locationResults: ApiScopeLocationOption[];
   locationResultTotal: number;
   selectedLocations: ApiScopeLocationOption[];
+  hierarchyPath: ApiScopeLocationOption[];
   hierarchyLevels: ApiHierarchyLevel[];
   selectedLevelOrder: number | null;
   levelsLoading: boolean;
@@ -391,9 +431,10 @@ const CountryScopeFlow = ({ dark, countries, selectedCountryCodes, coverage, loc
   onCountriesChange: (countryCodes: string[]) => void;
   onCoverageChange: (coverage: Exclude<CountryCoverage, null>) => void;
   onLocationSearchChange: (value: string) => void;
-  onLevelChange: (levelOrder: number) => void;
   onLocationSelect: (location: ApiScopeLocationOption) => void;
   onLocationRemove: (referenceCode: string) => void;
+  onDrillIntoSelected: () => void;
+  onStepBack: () => void;
 }) => {
   const muted = dark ? 'text-slate-300' : 'text-slate-600';
   const coverageSelector = <fieldset><legend className="text-sm font-semibold">Coverage</legend><div className={`mt-2 grid grid-cols-2 gap-1 rounded-xl border p-1 ${dark ? 'border-slate-600 bg-slate-950' : 'border-slate-300 bg-slate-100'}`} role="radiogroup" aria-label="Country access coverage"><button type="button" role="radio" aria-checked={coverage === 'whole-country'} onClick={() => onCoverageChange('whole-country')} className={`flex min-h-10 items-center justify-center gap-2 rounded-lg px-3 text-sm font-semibold transition-colors ${coverage === 'whole-country' ? 'bg-yellow-500 text-slate-950 shadow-sm' : dark ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-600 hover:bg-white'}`}><Globe2 size={16} />Whole countries</button><button type="button" role="radio" aria-checked={coverage === 'specific-hierarchy'} onClick={() => onCoverageChange('specific-hierarchy')} className={`flex min-h-10 items-center justify-center gap-2 rounded-lg px-3 text-sm font-semibold transition-colors ${coverage === 'specific-hierarchy' ? 'bg-yellow-500 text-slate-950 shadow-sm' : dark ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-600 hover:bg-white'}`}><MapPinned size={16} />Specific locations</button></div></fieldset>;
@@ -402,22 +443,38 @@ const CountryScopeFlow = ({ dark, countries, selectedCountryCodes, coverage, loc
     return <div className="space-y-4">{coverageSelector}<section className={`overflow-visible rounded-xl border p-4 ${dark ? 'border-emerald-500/30 bg-emerald-500/[0.05]' : 'border-emerald-200 bg-emerald-50/60'}`}><div className="mb-3"><h4 className="text-sm font-semibold">Countries with full access</h4><p className={`mt-1 text-xs ${muted}`}>Add every country this client needs. All configured locations and hierarchy levels are included.</p></div><CountryPicker countries={countries} selected={selectedCountryCodes} dark={dark} multiple placeholder="Add another country" onChange={onCountriesChange} /></section></div>;
   }
 
-  return <SpecificHierarchyScope dark={dark} muted={muted} coverageSelector={coverageSelector} countries={countries} selectedCountryCodes={selectedCountryCodes} locationCountry={locationCountry} hierarchyLevels={hierarchyLevels} selectedLevelOrder={selectedLevelOrder} levelsLoading={levelsLoading} locationsLoading={locationsLoading} locationSearch={locationSearch} locationResults={locationResults} locationResultTotal={locationResultTotal} selectedLocations={selectedLocations} onCountriesChange={onCountriesChange} onLevelChange={onLevelChange} onLocationSearchChange={onLocationSearchChange} onLocationSelect={onLocationSelect} onLocationRemove={onLocationRemove} />;
+  return <SpecificHierarchyScope dark={dark} muted={muted} coverageSelector={coverageSelector} countries={countries} selectedCountryCodes={selectedCountryCodes} locationCountry={locationCountry} hierarchyPath={hierarchyPath} hierarchyLevels={hierarchyLevels} selectedLevelOrder={selectedLevelOrder} levelsLoading={levelsLoading} locationsLoading={locationsLoading} locationSearch={locationSearch} locationResults={locationResults} locationResultTotal={locationResultTotal} selectedLocations={selectedLocations} onCountriesChange={onCountriesChange} onLocationSearchChange={onLocationSearchChange} onLocationSelect={onLocationSelect} onLocationRemove={onLocationRemove} onDrillIntoSelected={onDrillIntoSelected} onStepBack={onStepBack} />;
 };
 
 const SpecificHierarchyScope = (props: SpecificHierarchyScopeProps) => {
   const activeLevel = props.hierarchyLevels.find((level) => level.order === props.selectedLevelOrder);
+  const nextLevel = props.hierarchyLevels.find((level) => level.order === (props.selectedLevelOrder ?? 0) + 1);
+  const countryName = props.countries.find((country) => country.countryCode === props.locationCountry)?.name || props.locationCountry;
+  const selectedLocation = props.selectedLocations[0];
   return <div className="space-y-4">
     {props.coverageSelector}
     <section className={`overflow-visible rounded-xl border p-4 ${props.dark ? 'border-sky-500/30 bg-sky-500/[0.05]' : 'border-sky-200 bg-sky-50/60'}`}>
       <div className="mb-3">
         <h4 className="text-sm font-semibold">One country, selected locations</h4>
-        <p className={`mt-1 text-xs ${props.muted}`}>Choose a country, select an administrative level, then add locations. Every descendant below each selection is included automatically.</p>
+        <p className={`mt-1 text-xs ${props.muted}`}>Choose one country, then follow its hierarchy from the top. Select several areas at one level to stop there, or select exactly one area to continue into its children.</p>
       </div>
       <CountryPicker countries={props.countries} selected={props.selectedCountryCodes} dark={props.dark} multiple={false} placeholder="Choose a country" onChange={props.onCountriesChange} />
       {props.locationCountry && <div className="mt-4 grid gap-4 md:grid-cols-[minmax(180px,0.8fr)_minmax(0,2fr)]">
-        <HierarchyLevelPicker dark={props.dark} levels={props.hierarchyLevels} selectedLevelOrder={props.selectedLevelOrder} loading={props.levelsLoading} onChange={props.onLevelChange} />
-        <HierarchyLocationPicker dark={props.dark} disabled={props.selectedLevelOrder == null || props.levelsLoading} loading={props.locationsLoading} query={props.locationSearch} onQueryChange={props.onLocationSearchChange} results={props.locationResults} resultTotal={props.locationResultTotal} selected={props.selectedLocations} activeLevelName={activeLevel?.name || ''} onSelect={props.onLocationSelect} onRemove={props.onLocationRemove} />
+        <div className={`rounded-xl border p-3 ${props.dark ? 'border-slate-700 bg-slate-950/60' : 'border-slate-200 bg-white/70'}`}>
+          <p className={`text-[10px] font-bold uppercase tracking-wider ${props.muted}`}>Your hierarchy path</p>
+          <p className="mt-2 break-words text-sm font-semibold">{[countryName, ...props.hierarchyPath.map((location) => location.name)].join(' / ')}</p>
+          <p className={`mt-2 text-xs leading-5 ${props.muted}`}>Current level: <strong>{activeLevel?.name || (props.levelsLoading ? 'Loading…' : 'Select a country')}</strong></p>
+          {props.hierarchyPath.length > 0 && <button type="button" onClick={props.onStepBack} className={`mt-3 inline-flex min-h-9 items-center gap-1 rounded-lg border px-3 text-xs font-semibold transition-colors ${props.dark ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-300 hover:bg-slate-100'}`}><ChevronLeft size={14} />Back to {props.hierarchyPath[props.hierarchyPath.length - 1].name}</button>}
+        </div>
+        <div className="min-w-0">
+          <HierarchyLocationPicker dark={props.dark} disabled={props.selectedLevelOrder == null || props.levelsLoading} loading={props.locationsLoading} query={props.locationSearch} onQueryChange={props.onLocationSearchChange} results={props.locationResults} resultTotal={props.locationResultTotal} selected={props.selectedLocations} activeLevelName={activeLevel?.name || ''} activeLevelOrder={props.selectedLevelOrder} onSelect={props.onLocationSelect} onRemove={props.onLocationRemove} />
+          {selectedLocation && props.selectedLocations.length === 1 && nextLevel && <div className={`mt-3 rounded-lg border p-3 ${props.dark ? 'border-yellow-500/25 bg-yellow-500/[0.06]' : 'border-amber-200 bg-amber-50/70'}`}>
+            <p className={`text-xs leading-5 ${props.muted}`}>One {activeLevel?.name || 'area'} is selected. Continue to narrow the boundary, or leave it selected to include everything below it.</p>
+            <button type="button" disabled={props.locationsLoading} onClick={props.onDrillIntoSelected} className="mt-2 inline-flex min-h-9 items-center gap-2 rounded-lg bg-yellow-500 px-3 py-2 text-xs font-bold text-slate-950 transition-colors hover:bg-yellow-400 disabled:cursor-not-allowed disabled:opacity-50"><ChevronRight size={14} />Continue to {nextLevel.name} in {selectedLocation.name}</button>
+          </div>}
+          {props.selectedLocations.length > 1 && <p className={`mt-3 rounded-lg border p-3 text-xs leading-5 ${props.dark ? 'border-slate-700 bg-slate-950/60 text-slate-300' : 'border-slate-200 bg-white/70 text-slate-600'}`}>{props.selectedLocations.length} {activeLevel?.name || 'areas'} selected. This boundary stays at this level; select only one area to continue further down.</p>}
+          {!nextLevel && props.selectedLocations.length === 1 && <p className={`mt-3 rounded-lg border p-3 text-xs leading-5 ${props.dark ? 'border-slate-700 bg-slate-950/60 text-slate-300' : 'border-slate-200 bg-white/70 text-slate-600'}`}>This is the deepest configured level. The selected location is the most specific available boundary.</p>}
+        </div>
       </div>}
     </section>
   </div>;
@@ -430,6 +487,7 @@ interface SpecificHierarchyScopeProps {
   countries: CountryOption[];
   selectedCountryCodes: string[];
   locationCountry: string;
+  hierarchyPath: ApiScopeLocationOption[];
   hierarchyLevels: ApiHierarchyLevel[];
   selectedLevelOrder: number | null;
   levelsLoading: boolean;
@@ -439,25 +497,12 @@ interface SpecificHierarchyScopeProps {
   locationResultTotal: number;
   selectedLocations: ApiScopeLocationOption[];
   onCountriesChange: (values: string[]) => void;
-  onLevelChange: (levelOrder: number) => void;
   onLocationSearchChange: (value: string) => void;
   onLocationSelect: (location: ApiScopeLocationOption) => void;
   onLocationRemove: (referenceCode: string) => void;
+  onDrillIntoSelected: () => void;
+  onStepBack: () => void;
 }
-
-const HierarchyLevelPicker = ({ dark, levels, selectedLevelOrder, loading, onChange }: { dark: boolean; levels: ApiHierarchyLevel[]; selectedLevelOrder: number | null; loading: boolean; onChange: (levelOrder: number) => void }) => (
-  <label className="text-sm font-medium">
-    Administrative level
-    <div className="relative mt-1.5">
-      <select aria-label="Administrative hierarchy level" disabled={loading || levels.length === 0} style={{ colorScheme: dark ? 'dark' : 'light' }} value={selectedLevelOrder ?? ''} onChange={(event) => onChange(Number(event.target.value))} className={`h-11 w-full appearance-none rounded-lg border px-3 pr-9 text-sm font-semibold outline-none transition-colors focus:border-yellow-500 focus:ring-2 focus:ring-yellow-500/20 disabled:cursor-not-allowed disabled:opacity-60 ${dark ? 'border-slate-600 bg-slate-950 text-slate-100' : 'border-slate-300 bg-white text-slate-900'}`}>
-        <option value="">{loading ? 'Loading levels…' : 'Select a level'}</option>
-        {levels.map((level) => <option key={level.order} value={level.order} className={dark ? 'bg-slate-950 text-slate-100' : 'bg-white text-slate-900'}>{level.name}</option>)}
-      </select>
-      <ChevronDown size={16} aria-hidden="true" className={`pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 ${dark ? 'text-slate-400' : 'text-slate-500'}`} />
-    </div>
-    <span className={`mt-1.5 block text-[11px] font-normal ${dark ? 'text-slate-400' : 'text-slate-500'}`}>Switch levels to combine different hierarchy roots.</span>
-  </label>
-);
 const CountryPicker = ({ countries, selected, dark, multiple, placeholder, onChange }: { countries: CountryOption[]; selected: string[]; dark: boolean; multiple: boolean; placeholder: string; onChange: (values: string[]) => void }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -480,7 +525,7 @@ function countryFlag(countryCode: string): string {
 
 interface ScopeOption { code: string; name: string; detail: string; }
 
-const HierarchyLocationPicker = ({ dark, disabled, loading, query, onQueryChange, results, resultTotal, selected, activeLevelName, onSelect, onRemove }: {
+const HierarchyLocationPicker = ({ dark, disabled, loading, query, onQueryChange, results, resultTotal, selected, activeLevelName, activeLevelOrder, onSelect, onRemove }: {
   dark: boolean;
   disabled: boolean;
   loading: boolean;
@@ -490,13 +535,14 @@ const HierarchyLocationPicker = ({ dark, disabled, loading, query, onQueryChange
   resultTotal: number;
   selected: ApiScopeLocationOption[];
   activeLevelName: string;
+  activeLevelOrder: number | null;
   onSelect: (location: ApiScopeLocationOption) => void;
   onRemove: (referenceCode: string) => void;
 }) => {
   const [open, setOpen] = useState(false);
   const atLimit = selected.length >= 100;
   const selectedCodes = new Set(selected.map((item) => item.referenceCode));
-  const selectedAtLevel = selected.filter((item) => item.levelName === activeLevelName);
+  const selectedAtLevel = selected.filter((item) => item.levelOrder === activeLevelOrder);
   const visibleSelected = results.filter((item) => selectedCodes.has(item.referenceCode));
   const allVisibleSelected = results.length > 0 && visibleSelected.length === results.length;
   const status = loading ? `Loading ${activeLevelName || 'hierarchy'} locations…`

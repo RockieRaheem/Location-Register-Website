@@ -37,7 +37,9 @@ describe('Any-Location OpenAPI contract', () => {
   it('requires a country hierarchy level when selecting service-client locations', () => {
     const operation = locationApiOpenApi.paths['/admin/api-scope-locations'].get;
     const level = operation.parameters.find((parameter) => parameter.name === 'level');
+    const parent = operation.parameters.find((parameter) => parameter.name === 'parentReferenceCode');
 
     expect(level).toMatchObject({ in: 'query', required: true, schema: { type: 'integer', minimum: 1 } });
+    expect(parent).toMatchObject({ in: 'query', required: false });
   });
 });

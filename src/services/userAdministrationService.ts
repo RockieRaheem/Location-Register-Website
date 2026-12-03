@@ -130,8 +130,10 @@ export function getApiGeographicScopeCatalog(): Promise<ApiGeographicScopeCatalo
   return authenticatedApiRequest('/api/v1/admin/api-scope-catalog');
 }
 
-export async function searchApiScopeLocations(countryCode: string, search: string, levelOrder: number): Promise<{ items: ApiScopeLocationOption[]; total: number; truncated: boolean }> {
-  const query = new URLSearchParams({ countryCode, search, level: String(levelOrder) });
+export async function searchApiScopeLocations(countryCode: string, search: string, levelOrder: number, parentReferenceCode?: string): Promise<{ items: ApiScopeLocationOption[]; total: number; truncated: boolean }> {
+  const query = new URLSearchParams({ countryCode, level: String(levelOrder) });
+  if (search) query.set('search', search);
+  if (parentReferenceCode) query.set('parentReferenceCode', parentReferenceCode);
   return authenticatedApiRequest(`/api/v1/admin/api-scope-locations?${query}`);
 }
 
